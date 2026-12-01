@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>按站月查询来源区归属</h2>
+  <form method="get">
+    <input type="text" name="station" value="{{ station }}" placeholder="转运站" required>
+    <input type="text" name="month" value="{{ month }}" placeholder="月份 YYYY-MM" required>
+    <button class="btn" type="submit">查询</button>
+  </form>
+</div>
+
+{% if view %}
+<div class="card">
+  <h2>{{ view.station }} / {{ view.month }}</h2>
+  {% if not view.has_total %}
+    <div class="flash error">该站月尚未导入核定总量</div>
+  {% endif %}
+  <table>
+    <thead><tr><th>来源区</th><th class="num">已归属净重(kg)</th></tr></thead>
+    <tbody>
+      {% for d in view.districts %}
+        <tr><td>{{ d.source_district }}</td><td class="num">{{ d.net_kg }}</td></tr>
+      {% else %}
+        <tr><td colspan="2" class="muted">暂无已归属磅单</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th>已归属合计</th><th class="num">{{ view.allocated_kg }}</th></tr>
+      <tr><th>核定总量</th><th class="num">{{ view.total_net_kg if view.has_total else '—' }}</th></tr>
+      <tr><th>尚未归属差额</th>
+          <th class="num">{{ view.unallocated_kg if view.has_total else '—' }}</th></tr>
+    </tfoot>
+  </table>
+  <p class="muted">本页数字全部取自核定总量表与来源区小计表（增量维护），不重扫磅单。</p>
+</div>
+
+<div class="card">
+  <h2>该站月磅单明细（{{ waybills|length }} 车，走索引钻取）</h2>
+  <table>
+    <thead><tr><th>票号</th><th>来源区</th><th class="num">净重(kg)</th><th>入账批次</th></tr></thead>
+    <tbody>
+    {% for w in waybills %}
+      <tr><td>{{ w.ticket_no }}</td><td>{{ w.source_district }}</td>
+          <td class="num">{{ w.net_kg }}</td><td>#{{ w.batch_id }}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">暂无磅单</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

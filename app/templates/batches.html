@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>磅单批次</h2>
+  <table>
+    <thead><tr><th>批次</th><th>状态</th><th class="num">行数</th><th>备注</th>
+      <th>创建时间</th><th>核准时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for b in batches %}
+      <tr>
+        <td><a href="{{ url_for('main.batch_detail_page', batch_id=b.id) }}">#{{ b.id }}</a></td>
+        <td><span class="tag {{ b.status }}">{{ b.status }}</span></td>
+        <td class="num">{{ b.row_count }}</td>
+        <td>{{ b.note or '' }}</td>
+        <td>{{ b.created_at }}</td>
+        <td>{{ b.approved_at or '' }}</td>
+        <td>
+          {% if b.status == 'PENDING' %}
+            <form class="inline" method="post"
+                  action="{{ url_for('main.approve_batch', batch_id=b.id) }}">
+              <button class="btn small" type="submit">核准</button>
+            </form>
+            <form class="inline" method="post"
+                  action="{{ url_for('main.discard_batch', batch_id=b.id) }}"
+                  onsubmit="return confirm('确认作废批次 #{{ b.id }}？')">
+              <button class="btn small gray" type="submit">作废</button>
+            </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">暂无批次</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

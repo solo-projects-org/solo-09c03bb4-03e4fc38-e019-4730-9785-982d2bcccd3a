@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}清运磅单核销{% endblock %}</title>
+  <style>
+    :root { --blue:#1a5fb4; --red:#c01c28; --green:#26a269; --gray:#6b7280; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+           background:#f4f6f8; color:#1f2933; }
+    header { background:var(--blue); color:#fff; padding:14px 24px; }
+    header h1 { margin:0; font-size:20px; }
+    nav { background:#0f3d73; padding:0 24px; display:flex; gap:18px; }
+    nav a { color:#cfe0f5; text-decoration:none; padding:10px 2px; font-size:14px; }
+    nav a:hover { color:#fff; }
+    main { max-width:1080px; margin:24px auto; padding:0 20px; }
+    .card { background:#fff; border-radius:10px; padding:20px 22px; margin-bottom:20px;
+            box-shadow:0 1px 3px rgba(0,0,0,.08); }
+    h2 { margin:0 0 14px; font-size:17px; }
+    table { border-collapse:collapse; width:100%; font-size:14px; }
+    th,td { border:1px solid #e3e8ee; padding:8px 10px; text-align:left; }
+    th { background:#f0f4f8; }
+    td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .flash { padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:14px; }
+    .flash.ok { background:#e6f6ee; color:var(--green); border:1px solid #b6e3cb; }
+    .flash.error { background:#fdecee; color:var(--red); border:1px solid #f3c2c7; }
+    .btn { display:inline-block; border:0; border-radius:7px; padding:8px 16px;
+           background:var(--blue); color:#fff; font-size:14px; cursor:pointer;
+           text-decoration:none; }
+    .btn.gray { background:#64748b; }
+    .btn.red { background:var(--red); }
+    .btn.small { padding:5px 10px; font-size:13px; }
+    form.inline { display:inline; }
+    input[type=file], input[type=text], select { padding:7px 10px; border:1px solid #cbd5e1;
+           border-radius:7px; font-size:14px; margin-right:8px; }
+    .muted { color:var(--gray); font-size:13px; }
+    .tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; }
+    .tag.PENDING { background:#fef3c7; color:#92400e; }
+    .tag.APPROVED { background:#dcfce7; color:#166534; }
+    .tag.REJECTED { background:#fee2e2; color:#991b1b; }
+    .tag.DISCARDED { background:#e5e7eb; color:#374151; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+    code { background:#f1f5f9; padding:1px 6px; border-radius:4px; }
+  </style>
+</head>
+<body>
+<header><h1>清运磅单核销系统</h1></header>
+<nav>
+  <a href="{{ url_for('main.index') }}">总览</a>
+  <a href="{{ url_for('main.batches_page') }}">磅单批次</a>
+  <a href="{{ url_for('main.station_month_page') }}">站月归属查询</a>
+</nav>
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, msg in messages %}
+      <div class="flash {{ category }}">{{ msg }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid2">
+  <div class="card">
+    <h2>导入站月核定总量</h2>
+    <form method="post" action="{{ url_for('main.import_totals') }}" enctype="multipart/form-data">
+      <input type="file" name="file" accept=".csv" required>
+      <button class="btn" type="submit">导入</button>
+    </form>
+    <p class="muted">CSV 表头：转运站,月份,核定总量（同站月以新值覆盖；不得小于已归属重量）</p>
+  </div>
+  <div class="card">
+    <h2>批量上传磅单</h2>
+    <form method="post" action="{{ url_for('main.upload_batch') }}" enctype="multipart/form-data">
+      <input type="text" name="note" placeholder="批次备注（可选）">
+      <input type="file" name="file" accept=".csv" required>
+      <button class="btn" type="submit">登记批次</button>
+    </form>
+    <p class="muted">CSV 表头：票号,转运站,月份,来源区,净重（非负整数千克；批内票号不可重复）</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>数据概览</h2>
+  <p class="muted">
+    生效磅单 {{ stats.waybill_count }} 车 ｜ 待核准批次 {{ stats.pending_batches }} ｜
+    已核准 {{ stats.approved_batches }} ｜ 已退回 {{ stats.rejected_batches }}
+  </p>
+  <table>
+    <thead><tr><th>转运站</th><th>月份</th><th class="num">核定总量(kg)</th>
+      <th class="num">已归属(kg)</th><th class="num">尚未归属差额(kg)</th></tr></thead>
+    <tbody>
+    {% for r in station_months %}
+      <tr>
+        <td><a href="{{ url_for('main.station_month_page', station=r.station, month=r.month) }}">{{ r.station }}</a></td>
+        <td>{{ r.month }}</td>
+        <td class="num">{{ r.total_net_kg }}</td>
+        <td class="num">{{ r.allocated_kg }}</td>
+        <td class="num">{{ r.total_net_kg - r.allocated_kg }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">暂无核定总量，请先导入</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

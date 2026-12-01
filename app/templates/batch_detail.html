@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}批次 #{{ batch.id }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>批次 #{{ batch.id }}
+    <span class="tag {{ batch.status }}">{{ batch.status }}</span>
+  </h2>
+  <p class="muted">备注：{{ batch.note or '—' }} ｜ 创建：{{ batch.created_at }}
+     ｜ 核准：{{ batch.approved_at or '—' }}</p>
+  {% if batch.status == 'REJECTED' %}
+    <div class="flash error">退回原因：{{ batch.reject_reason }}</div>
+  {% endif %}
+  {% if batch.status == 'PENDING' %}
+    <form class="inline" method="post"
+          action="{{ url_for('main.approve_batch', batch_id=batch.id) }}">
+      <button class="btn" type="submit">核准并整批入账</button>
+    </form>
+    <form class="inline" method="post"
+          action="{{ url_for('main.discard_batch', batch_id=batch.id) }}"
+          onsubmit="return confirm('确认作废该批次？')">
+      <button class="btn gray" type="submit">作废</button>
+    </form>
+    <p class="muted">核准按当前最新磅单与小计重新校验：缺核定总量或合计超限将整批退回，正式数据不变。</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>批次明细（{{ items|length }} 车）</h2>
+  <table>
+    <thead><tr><th>票号</th><th>转运站</th><th>月份</th><th>来源区</th>
+      <th class="num">净重(kg)</th><th>类型</th><th>替换前</th></tr></thead>
+    <tbody>
+    {% for it in items %}
+      <tr>
+        <td>{{ it.ticket_no }}</td>
+        <td>{{ it.station }}</td>
+        <td>{{ it.month }}</td>
+        <td>{{ it.source_district }}</td>
+        <td class="num">{{ it.net_kg }}</td>
+        <td>{% if it.replaced %}替换单{% else %}新单{% endif %}</td>
+        <td class="muted">
+          {% if it.replaced %}
+            {{ it.old_station }}/{{ it.old_month }}/{{ it.old_district }}
+            ｜{{ it.old_net_kg }}kg
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
