@@ -3,7 +3,7 @@
 <div class="card">
   <h2>磅单批次</h2>
   <table>
-    <thead><tr><th>批次</th><th>状态</th><th class="num">行数</th><th>备注</th>
+    <thead><tr><th>批次</th><th>状态</th><th class="num">行数</th><th>入账凭据</th><th>备注</th>
       <th>创建时间</th><th>核准时间</th><th>操作</th></tr></thead>
     <tbody>
     {% for b in batches %}
@@ -11,6 +11,7 @@
         <td><a href="{{ url_for('main.batch_detail_page', batch_id=b.id) }}">#{{ b.id }}</a></td>
         <td><span class="tag {{ b.status }}">{{ b.status }}</span></td>
         <td class="num">{{ b.row_count }}</td>
+        <td>{% if b.has_voucher %}<span class="tag APPROVED">已留存</span>{% else %}<span class="muted">无</span>{% endif %}</td>
         <td>{{ b.note or '' }}</td>
         <td>{{ b.created_at }}</td>
         <td>{{ b.approved_at or '' }}</td>
@@ -29,7 +30,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="7" class="muted">暂无批次</td></tr>
+      <tr><td colspan="8" class="muted">暂无批次</td></tr>
     {% endfor %}
     </tbody>
   </table>

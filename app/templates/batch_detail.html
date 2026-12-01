@@ -4,13 +4,18 @@
 <div class="card">
   <h2>批次 #{{ batch.id }}
     <span class="tag {{ batch.status }}">{{ batch.status }}</span>
+    {% if voucher %}
+      <span class="tag APPROVED">入账凭据 #{{ voucher.id }}</span>
+    {% endif %}
   </h2>
   <p class="muted">备注：{{ batch.note or '—' }} ｜ 创建：{{ batch.created_at }}
      ｜ 核准：{{ batch.approved_at or '—' }}</p>
   {% if batch.status == 'REJECTED' %}
     <div class="flash error">退回原因：{{ batch.reject_reason }}</div>
-  {% endif %}
-  {% if batch.status == 'PENDING' %}
+    <p class="muted">整批退回：正式磅单与来源区小计原样未动，本次不留入账凭据。</p>
+  {% elif batch.status == 'DISCARDED' %}
+    <div class="flash info">该批次已作废（同批以先提交的处置为准），下方上传预览永久保留，仅供回查，不会入账。</div>
+  {% elif batch.status == 'PENDING' %}
     <form class="inline" method="post"
           action="{{ url_for('main.approve_batch', batch_id=batch.id) }}">
       <button class="btn" type="submit">核准并整批入账</button>
@@ -20,15 +25,16 @@
           onsubmit="return confirm('确认作废该批次？')">
       <button class="btn gray" type="submit">作废</button>
     </form>
-    <p class="muted">核准按当前最新磅单与小计重新校验：缺核定总量或合计超限将整批退回，正式数据不变。</p>
+    <p class="muted">核准按当前最新磅单与小计重新校验：缺核定总量或合计超限将整批退回，正式数据不变；
+       核准成功后入账凭据与正式磅单、小计、核准状态同一事务提交。</p>
   {% endif %}
 </div>
 
 <div class="card">
-  <h2>批次明细（{{ items|length }} 车）</h2>
+  <h2>上传预览（{{ items|length }} 车，登记时原样留存，任何处置都不删除）</h2>
   <table>
     <thead><tr><th>票号</th><th>转运站</th><th>月份</th><th>来源区</th>
-      <th class="num">净重(kg)</th><th>类型</th><th>替换前</th></tr></thead>
+      <th class="num">净重(kg)</th><th>上传时类型</th><th>上传时替换前</th></tr></thead>
     <tbody>
     {% for it in items %}
       <tr>
@@ -37,7 +43,7 @@
         <td>{{ it.month }}</td>
         <td>{{ it.source_district }}</td>
         <td class="num">{{ it.net_kg }}</td>
-        <td>{% if it.replaced %}替换单{% else %}新单{% endif %}</td>
+        <td>{% if it.replaced %}替换单（预览）{% else %}新单（预览）{% endif %}</td>
         <td class="muted">
           {% if it.replaced %}
             {{ it.old_station }}/{{ it.old_month }}/{{ it.old_district }}
@@ -45,8 +51,90 @@
           {% else %}—{% endif %}
         </td>
       </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">无明细</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
+
+{% if voucher %}
+<div class="card">
+  <h2>入账凭据 #{{ voucher.id }}
+    <span class="muted">形成于 {{ voucher.created_at }} ｜
+      共 {{ voucher.row_count }} 行：实际替换旧票 {{ voucher.replaced_count }} 行、
+      当时无旧票的新增 {{ voucher.new_count }} 行</span>
+  </h2>
+  {% if voucher.legacy_unverified %}
+    <div class="flash error">
+      历史批次补录凭据：本批核准于本次升级之前，当时只留存了上传预览，
+      <strong>核准前的旧票已无法核实</strong>；下表“旧票”列取自上传预览、
+      已逐行标注“无法核实”，小计变更无法复原，故不展示变更前/后值。
+    </div>
+  {% else %}
+    <p class="muted">凭据在核准事务内与正式磅单、来源区小计一同提交，此后不再改写；
+       回查本凭据不重扫正式磅单、不重放其他批次。</p>
+  {% endif %}
+  <table>
+    <thead><tr><th>票号</th><th>入账后（正式新票）</th><th class="num">新净重(kg)</th>
+      <th>核准时的旧票（实际替换）</th><th class="num">旧净重(kg)</th><th>类型</th></tr></thead>
+    <tbody>
+    {% for e in voucher.entries %}
+      <tr>
+        <td>{{ e.ticket_no }}</td>
+        <td>{{ e.new_station }}/{{ e.new_month }}/{{ e.new_district }}</td>
+        <td class="num">{{ e.new_net_kg }}</td>
+        <td>
+          {% if e.had_old %}
+            {{ e.old_station }}/{{ e.old_month }}/{{ e.old_district }}
+            {% if not e.old_verified %}<span class="muted">（无法核实）</span>{% endif %}
+          {% else %}
+            <span class="muted">当时没有旧票（纯新增）</span>
+          {% endif %}
+        </td>
+        <td class="num">
+          {% if e.had_old %}
+            {{ e.old_net_kg }}{% if not e.old_verified %}
+            <span class="muted">（无法核实）</span>{% endif %}
+          {% else %}—{% endif %}
+        </td>
+        <td>{% if e.had_old %}替换{% else %}新增{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  {% if voucher.effects %}
+  <h2 style="margin-top:18px">来源区小计变更（凭据自带，回查无需重扫磅单）</h2>
+  <table>
+    <thead><tr><th>转运站</th><th>月份</th><th>来源区</th>
+      <th class="num">变更前(kg)</th><th class="num">增减(kg)</th><th class="num">变更后(kg)</th></tr></thead>
+    <tbody>
+    {% for f in voucher.effects %}
+      <tr>
+        <td>{{ f.station }}</td>
+        <td>{{ f.month }}</td>
+        <td>{{ f.source_district }}</td>
+        <td class="num">{{ f.before_kg }}</td>
+        <td class="num">{{ '%+d'|format(f.delta_kg) }}</td>
+        <td class="num">{{ f.after_kg }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif not voucher.legacy_unverified %}
+  <p class="muted">本批未改变任何来源区小计。</p>
+  {% endif %}
+</div>
+{% elif batch.status == 'PENDING' %}
+<div class="card">
+  <h2>入账凭据</h2>
+  <p class="muted">批次尚待核准：核准成功后才会生成入账凭据；退回或作废均不留凭据。</p>
+</div>
+{% else %}
+<div class="card">
+  <h2>入账凭据</h2>
+  <p class="muted">该批次未入账，没有入账凭据。</p>
+</div>
+{% endif %}
 {% endblock %}

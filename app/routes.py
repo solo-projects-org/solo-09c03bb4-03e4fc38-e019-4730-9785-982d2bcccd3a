@@ -125,13 +125,18 @@ def approve_batch(batch_id: int):
     try:
         result = services.approve_batch(get_db(), batch_id)
     except services.ServiceError as exc:
-        return _fail(str(exc), status=409)
+        return _fail(str(exc), status=404)
     if _wants_json():
         return jsonify({"ok": True, **result})
-    if result["status"] == "APPROVED":
+    if result.get("skipped"):
+        flash(result["message"], "info")
+    elif result["status"] == "APPROVED":
         affected = "、".join(f"{s}/{m}" for s, m in result.get(
             "affected_station_months", []))
-        flash(f"批次 #{batch_id} 核准入账成功，涉及站月：{affected}", "ok")
+        flash(
+            f"批次 #{batch_id} 核准入账成功，凭据 #{result.get('voucher_id')} "
+            f"已随账留存；涉及站月：{affected}", "ok",
+        )
     else:
         flash(f"批次 #{batch_id} 已整批退回：{result.get('reason', '')}", "error")
     return redirect(url_for("main.batch_detail_page", batch_id=batch_id))
@@ -142,10 +147,13 @@ def discard_batch(batch_id: int):
     try:
         result = services.discard_batch(get_db(), batch_id)
     except services.ServiceError as exc:
-        return _fail(str(exc), status=409)
+        return _fail(str(exc), status=404)
     if _wants_json():
         return jsonify({"ok": True, **result})
-    flash(f"批次 #{batch_id} 已作废", "ok")
+    if result.get("skipped"):
+        flash(result["message"], "info")
+    else:
+        flash(f"批次 #{batch_id} 已作废，上传预览仍保留可回查", "ok")
     return redirect(url_for("main.batches_page"))
 
 
@@ -219,7 +227,7 @@ def api_approve_batch(batch_id: int):
     try:
         return jsonify({"ok": True, **services.approve_batch(get_db(), batch_id)})
     except services.ServiceError as exc:
-        return _json_error(exc, status=409)
+        return _json_error(exc, status=404)
 
 
 @bp.post("/api/batches/<int:batch_id>/discard")
@@ -227,4 +235,4 @@ def api_discard_batch(batch_id: int):
     try:
         return jsonify({"ok": True, **services.discard_batch(get_db(), batch_id)})
     except services.ServiceError as exc:
-        return _json_error(exc, status=409)
+        return _json_error(exc, status=404)

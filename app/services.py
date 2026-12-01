@@ -156,22 +156,47 @@ def _mark_rejected(conn: sqlite3.Connection, batch_id: int, reason: str) -> None
     )
 
 
-def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
-    """核准并原子入账。任何规则不满足 => 整批退回，正式数据不变。"""
-    # 先取状态（只读，短事务外即可）
-    batch = conn.execute(
-        "SELECT id, status FROM batches WHERE id=?", (batch_id,)
-    ).fetchone()
-    if batch is None:
-        raise ServiceError(f"批次 {batch_id} 不存在")
-    if batch["status"] != "PENDING":
-        raise ServiceError(
-            f"批次 {batch_id} 当前状态为 {batch['status']}，无法核准"
-        )
+def _already_disposed(status: str, batch_id: int) -> dict:
+    """迟到/重复请求：不动任何数据，只回当前状态（同批先提交的处置为准）。"""
+    labels = {
+        "APPROVED": "已核准入账",
+        "REJECTED": "已整批退回",
+        "DISCARDED": "已作废",
+    }
+    return {
+        "batch_id": batch_id,
+        "status": status,
+        "skipped": True,
+        "message": f"批次 {batch_id} {labels.get(status, status)}，"
+                   "本次请求未执行（同批以先提交的处置为准）",
+    }
 
-    # 关键：立即拿写锁，并发批次在此排队，按实际入账顺序处理
+
+def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
+    """核准并原子入账。任何规则不满足 => 整批退回，正式数据不变。
+
+    处置顺序：先取写锁、锁内复查批次状态。若批次已被先到的请求处置
+    （核准/退回/作废），本次为迟到或重复请求，直接返回当前状态，
+    不重复入账、不冲掉后续已入账的更正。
+    入账凭据与正式磅单、来源区小计、核准状态在同一事务提交；
+    退回或写入失败时事务回滚，原账照旧，且不留任何凭据。
+    """
+    exists = conn.execute(
+        "SELECT 1 FROM batches WHERE id=?", (batch_id,)
+    ).fetchone()
+    if exists is None:
+        raise ServiceError(f"批次 {batch_id} 不存在")
+
+    # 关键：立即拿写锁，并发处置在此排队，按实际入账顺序处理
     conn.execute("BEGIN IMMEDIATE")
     try:
+        batch = conn.execute(
+            "SELECT id, status FROM batches WHERE id=?", (batch_id,)
+        ).fetchone()
+        if batch["status"] != "PENDING":
+            conn.execute("ROLLBACK")
+            return _already_disposed(batch["status"], batch_id)
+
         items = conn.execute(
             "SELECT * FROM batch_items WHERE batch_id=? ORDER BY id", (batch_id,)
         ).fetchall()
@@ -180,8 +205,10 @@ def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
             conn.execute("COMMIT")
             return {"batch_id": batch_id, "status": "REJECTED"}
 
-        # 以锁内最新正式磅单为准重算每张票的差额（防止上传后被别的批次抢先替换）
+        # 锁内以最新正式磅单为准重算每张票的差额，并快照核准时的旧票
+        # （防止上传后被别的批次抢先替换；凭据记录的必须是实际替换的旧票）
         deltas: dict[tuple[str, str, str], int] = defaultdict(int)
+        old_snapshots: dict[str, sqlite3.Row | None] = {}
         missing_total: list[str] = []
         total_keys = {(it["station"], it["month"]) for it in items}
         totals = {
@@ -202,6 +229,7 @@ def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
                 "FROM waybills WHERE ticket_no=?",
                 (it["ticket_no"],),
             ).fetchone()
+            old_snapshots[it["ticket_no"]] = old
             if old is not None:
                 old_key = (
                     old["station"], old["month"], old["source_district"]
@@ -246,6 +274,15 @@ def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
             return {"batch_id": batch_id, "status": "REJECTED", "reason": reason}
 
         # 全部通过：磅单 upsert/替换 + 小计增量更新，同一事务一起生效
+        before_subtotals: dict[tuple[str, str, str], int] = {}
+        for key in deltas:
+            row = conn.execute(
+                "SELECT net_kg FROM district_subtotals "
+                "WHERE station=? AND month=? AND source_district=?",
+                key,
+            ).fetchone()
+            before_subtotals[key] = row["net_kg"] if row else 0
+
         for it in items:
             conn.execute(
                 "INSERT INTO waybills(ticket_no, station, month, source_district, "
@@ -294,6 +331,46 @@ def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
             "WHERE id=?",
             (batch_id,),
         )
+
+        # 入账凭据：与上面所有写入同一事务。逐行记录核准时实际替换的
+        # 旧票站月/来源区/净重；had_old=0 标清当时没有旧票的行。
+        replaced_count = sum(1 for o in old_snapshots.values() if o is not None)
+        voucher_cur = conn.execute(
+            "INSERT INTO posting_vouchers(batch_id, row_count, new_count, "
+            "replaced_count, legacy_unverified) VALUES(?,?,?,?,0)",
+            (batch_id, len(items), len(items) - replaced_count, replaced_count),
+        )
+        voucher_id = voucher_cur.lastrowid
+        for it in items:
+            old = old_snapshots[it["ticket_no"]]
+            conn.execute(
+                "INSERT INTO voucher_entries(voucher_id, ticket_no, new_station, "
+                "new_month, new_district, new_net_kg, had_old, old_station, "
+                "old_month, old_district, old_net_kg, old_verified) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
+                (
+                    voucher_id, it["ticket_no"], it["station"], it["month"],
+                    it["source_district"], it["net_kg"],
+                    0 if old is None else 1,
+                    None if old is None else old["station"],
+                    None if old is None else old["month"],
+                    None if old is None else old["source_district"],
+                    None if old is None else old["net_kg"],
+                ),
+            )
+        for key in sorted(deltas):
+            station, month, district = key
+            before = before_subtotals[key]
+            conn.execute(
+                "INSERT INTO voucher_subtotal_effects(voucher_id, station, month, "
+                "source_district, delta_kg, before_kg, after_kg) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    voucher_id, station, month, district, deltas[key],
+                    before, before + deltas[key],
+                ),
+            )
+
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -303,22 +380,34 @@ def approve_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
         "batch_id": batch_id,
         "status": "APPROVED",
         "rows": len(items),
+        "new_count": len(items) - replaced_count,
+        "replaced_count": replaced_count,
+        "voucher_id": voucher_id,
         "affected_station_months": sorted(affected_sm),
     }
 
 
 def discard_batch(conn: sqlite3.Connection, batch_id: int) -> dict:
-    """作废一个尚未核准的批次（明细一并删除）。"""
-    batch = conn.execute(
-        "SELECT id, status FROM batches WHERE id=?", (batch_id,)
+    """作废一个尚未核准的批次。
+
+    同样先取写锁、锁内复查状态：若批次已被先到的请求处置（例如已经
+    核准入账），本次作废只回当前状态，绝不删除明细、绝不改批次状态。
+    上传预览（batch_items）永久保留，作废后仍可在批次页回查。
+    """
+    exists = conn.execute(
+        "SELECT 1 FROM batches WHERE id=?", (batch_id,)
     ).fetchone()
-    if batch is None:
+    if exists is None:
         raise ServiceError(f"批次 {batch_id} 不存在")
-    if batch["status"] != "PENDING":
-        raise ServiceError(f"批次 {batch_id} 已是 {batch['status']} 状态，不能作废")
+
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute("DELETE FROM batch_items WHERE batch_id=?", (batch_id,))
+        batch = conn.execute(
+            "SELECT id, status FROM batches WHERE id=?", (batch_id,)
+        ).fetchone()
+        if batch["status"] != "PENDING":
+            conn.execute("ROLLBACK")
+            return _already_disposed(batch["status"], batch_id)
         conn.execute(
             "UPDATE batches SET status='DISCARDED' WHERE id=?", (batch_id,)
         )
@@ -340,13 +429,39 @@ def get_batch(conn: sqlite3.Connection, batch_id: int) -> dict | None:
     items = conn.execute(
         "SELECT * FROM batch_items WHERE batch_id=? ORDER BY id", (batch_id,)
     ).fetchall()
-    return {"batch": dict(batch), "items": [dict(r) for r in items]}
+    voucher_row = conn.execute(
+        "SELECT * FROM posting_vouchers WHERE batch_id=?", (batch_id,)
+    ).fetchone()
+    voucher = None
+    if voucher_row is not None:
+        entries = conn.execute(
+            "SELECT * FROM voucher_entries WHERE voucher_id=? ORDER BY id",
+            (voucher_row["id"],),
+        ).fetchall()
+        effects = conn.execute(
+            "SELECT * FROM voucher_subtotal_effects WHERE voucher_id=? "
+            "ORDER BY station, month, source_district",
+            (voucher_row["id"],),
+        ).fetchall()
+        voucher = {
+            **dict(voucher_row),
+            "entries": [dict(r) for r in entries],
+            "effects": [dict(r) for r in effects],
+        }
+    return {
+        "batch": dict(batch),
+        "items": [dict(r) for r in items],
+        "voucher": voucher,
+    }
 
 
 def list_batches(conn: sqlite3.Connection, limit: int = 50) -> list[dict]:
     rows = conn.execute(
-        "SELECT b.*, COUNT(bi.id) AS row_count FROM batches b "
+        "SELECT b.*, COUNT(bi.id) AS row_count, "
+        "(pv.id IS NOT NULL) AS has_voucher "
+        "FROM batches b "
         "LEFT JOIN batch_items bi ON bi.batch_id=b.id "
+        "LEFT JOIN posting_vouchers pv ON pv.batch_id=b.id "
         "GROUP BY b.id ORDER BY b.id DESC LIMIT ?",
         (limit,),
     ).fetchall()
